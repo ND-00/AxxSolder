@@ -21,7 +21,7 @@ extern uint8_t menu_lines_on_screen;
 
 static inline void wait_btn_release(void)
 {
-	while (HAL_GPIO_ReadPin(GPIOB, SW_1_Pin) == 1) { iwdg_refresh(); }
+	while (HAL_GPIO_ReadPin(SW_1_GPIO_Port, SW_1_Pin) == 1) { iwdg_refresh(); }
 	HAL_Delay(50);
 }
 
@@ -465,7 +465,7 @@ static void edit_profile(uint8_t prof_idx)
 		}
 
 		/* ---- Button press ---- */
-		if (HAL_GPIO_ReadPin(GPIOB, SW_1_Pin) == 1) {
+		if (HAL_GPIO_ReadPin(SW_1_GPIO_Port, SW_1_Pin) == 1) {
 			wait_btn_release();
 
 			if (editing) {
@@ -626,7 +626,7 @@ void profiles_menu(void)
 		}
 
 		/* Button */
-		if (HAL_GPIO_ReadPin(GPIOB, SW_1_Pin) == 1) {
+		if (HAL_GPIO_ReadPin(SW_1_GPIO_Port, SW_1_Pin) == 1) {
 			wait_btn_release();
 
 			if (cursor < count) {
@@ -743,8 +743,8 @@ void profiles_popup(enum handles h)
 			timeout_ticks = 500; /* reset timeout on user interaction */
 		}
 
-		if (HAL_GPIO_ReadPin(GPIOB, SW_1_Pin) == 1) {
-			while (HAL_GPIO_ReadPin(GPIOB, SW_1_Pin) == 1) { iwdg_refresh(); }
+		if (HAL_GPIO_ReadPin(SW_1_GPIO_Port, SW_1_Pin) == 1) {
+			while (HAL_GPIO_ReadPin(SW_1_GPIO_Port, SW_1_Pin) == 1) { iwdg_refresh(); }
 			HAL_Delay(50);
 
 			tip_profiles_set_active(h, match_idx[cursor]);

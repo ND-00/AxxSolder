@@ -1,3 +1,4 @@
+#include "power_source.h"
 #include "handle.h"
 #include "main.h"
 #include "sensors.h"
@@ -63,12 +64,7 @@ void handle_detect(void){
 
 /* Function to set heating values depending on detected handle */
 void handle_apply_settings(void){
-	/* USB_PD_power_limit is a float that defaults to FLT_MAX ("no limit");
-	 * converting an out-of-range float to uint16_t is undefined behaviour,
-	 * so clamp both ends first (also catches negative and NaN). */
-	float usb_limit_f = sensor_values.USB_PD_power_limit;
-	uint16_t usb_limit = (usb_limit_f >= 65535.0f) ? 65535
-	                   : ((usb_limit_f > 0.0f) ? (uint16_t)usb_limit_f : 0);
+	uint16_t supply_limit = power_source_limit_watts();
     uint16_t WATT;
 
 	uint16_t profile_limit = (uint16_t)tip_profiles_get_power_limit(attached_handle);
@@ -83,8 +79,8 @@ void handle_apply_settings(void){
 	}
 
 	WATT = (profile_limit != 0) ? profile_limit : handle_max;
-	/* max_power_watt = min(usb_limit, handle_max, WATT) */
-	uint16_t min_ab = (usb_limit < handle_max) ? usb_limit : handle_max;
+	/* max_power_watt = min(supply_limit, handle_max, WATT) */
+	uint16_t min_ab = (supply_limit < handle_max) ? supply_limit : handle_max;
 	sensor_values.max_power_watt = (min_ab < WATT) ? min_ab : WATT;
 
 	/* Apply PID from active tip profile */

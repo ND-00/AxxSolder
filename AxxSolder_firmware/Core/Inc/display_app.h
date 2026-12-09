@@ -54,10 +54,10 @@ void LCD_draw_earth_fault_popup(void);
  * (deg C or deg F per flash_values.deg_celsius). */
 float convert_temperature(float temperature);
 
-/* Draw the "PD information" page (STUSB4500 boot snapshot + live VBUS)
+/* Draw the "DC power information" page (live VBUS and power limits)
  * full-screen and block until the encoder is clicked, then return.
  * Invoked from the settings menu (heater already off). Blocking. */
-void show_pd_info_screen(void);
+void show_power_info_screen(void);
 
 /* Boot: if a HardFault record is pending, show it (PC, LR, CFSR, ...) until
  * a button press or ~5 s, then clear it. No-op otherwise. Blocking. */

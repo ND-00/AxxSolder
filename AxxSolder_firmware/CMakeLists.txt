@@ -42,7 +42,13 @@ set(LCD_ROTATION   "2"       CACHE STRING "Default LCD rotation 0-3")
 set(STORAGE_PROFILES "FLASH" CACHE STRING "Storage driver for tip profiles: FLASH, EEPROM, SDCARD")
 set(STORAGE_SETTINGS "FLASH" CACHE STRING "Storage driver for settings: FLASH, EEPROM, SDCARD")
 
+set(DC_POWER_LIMIT_W "40" CACHE STRING "DC supply power budget in whole watts (0 disables heating)")
+if(NOT DC_POWER_LIMIT_W MATCHES "^(0|[1-9][0-9]*)$" OR DC_POWER_LIMIT_W GREATER 65535)
+    message(FATAL_ERROR "DC_POWER_LIMIT_W must be an integer from 0 to 65535")
+endif()
+
 target_compile_definitions(${EXECUTABLE} PRIVATE
+    "DC_POWER_LIMIT_W=${DC_POWER_LIMIT_W}"
     "USE_HAL_DRIVER"
     "STM32G431xx"
     "USE_${LCD_CONTROLLER}"

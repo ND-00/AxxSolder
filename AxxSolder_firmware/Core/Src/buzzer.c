@@ -27,8 +27,8 @@ void buzzer_isr_beep_done(void) {
 /* Single short beep. No-op if the user has disabled the buzzer. */
 void beep(float buzzer_enabled) {
     if (buzzer_enabled == 1) {
-        HAL_TIM_Base_Start_IT(&htim17);
         HAL_TIM_PWM_Start_IT(&htim4, TIM_CHANNEL_2);
+        HAL_TIM_Base_Start_IT(&htim17);
     }
 }
 

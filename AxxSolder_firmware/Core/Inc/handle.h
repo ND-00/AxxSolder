@@ -53,7 +53,7 @@ extern FilterTypeDef handle2_sense_filterStruct;
 void handle_detect(void);
 
 /* Apply per-handle max power and PID gains to sensor_values / TPID,
- * factoring in USB-PD budget and any active tip profile's overrides.
+ * factoring in DC supply budget and any active tip profile's overrides.
  * Call after handle_detect(). */
 void handle_apply_settings(void);
 

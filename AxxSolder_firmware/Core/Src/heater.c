@@ -53,9 +53,6 @@ void heater_fault_kill(void){
 	fault_port_clock_on(HEATER_GPIO_Port);
 	HEATER_GPIO_Port->BSRR  = (uint32_t)HEATER_Pin << 16;
 	HEATER_GPIO_Port->MODER = (HEATER_GPIO_Port->MODER & ~(3UL << (2U * pos))) | (1UL << (2U * pos));
-
-	fault_port_clock_on(USR_4_GPIO_Port);
-	USR_4_GPIO_Port->BSRR = (uint32_t)USR_4_Pin << 16;
 }
 
 /* Update the duty cycle of timer controlling the heater PWM */
@@ -90,7 +87,8 @@ bool heater_start_current_measurement(void) {
 
 	/* No measurement pulse while a delta-T fault is pending: the heater
 	 * must stay off until the main loop has consumed it. */
-	if (!sensors_thermocouple_sampling_idle() || delta_t_fault_is_pending()) {
+	if (sensor_values.max_power_watt <= 0.0f ||
+	    !sensors_thermocouple_sampling_idle() || delta_t_fault_is_pending()) {
 		__set_PRIMASK(primask);
 		return false;
 	}

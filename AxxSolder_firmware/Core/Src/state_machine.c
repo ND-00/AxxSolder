@@ -55,14 +55,6 @@ void change_state(mainstates new_state){
 		settings_save();
 	}
 
-	// Enable GPIO4 when transitioning to RUN, if the corresponding setting is active
-	if((sensor_values.current_state == RUN) && (flash_values.GPIO4_ON_at_run == 1)){
-		HAL_GPIO_WritePin(GPIOB, USR_4_Pin, GPIO_PIN_SET); // Set the USR_4 output to high level
-	}
-	else{
-		HAL_GPIO_WritePin(GPIOB, USR_4_Pin, GPIO_PIN_RESET); // Set the USR_4 output to low level
-	}
-
 	// Reset the beep flag upon reaching the temperature, only when entering RUN
 	if((sensor_values.previous_state != RUN) && (sensor_values.current_state == RUN)){
 			buzzer_rearm_at_set_temp();

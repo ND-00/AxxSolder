@@ -7,7 +7,7 @@
 #include "buttons.h"
 #include "version.h"   /* fw_version_*, get_hw_version */
 #include "gui.h"
-#include "display_app.h"  /* show_pd_info_screen */
+#include "display_app.h"  /* show_power_info_screen */
 #include "controller.h"   /* controller_force_off */
 #include "heater.h"       /* heater_off */
 #include "watchdog.h"     /* iwdg_refresh */
@@ -60,7 +60,7 @@ enum {
     MI_SHOW_POWER         = 303,
     MI_DISPLAY_GRAPH      = 304,
     MI_DEBUG_SCREEN       = 305,
-    MI_PD_INFO            = 306,   /* action: opens the PD information page */
+    MI_POWER_INFO            = 306,   /* action: opens the DC power info page */
 
     /* ── Sound (400–499) ───────────────────────────────────────────── */
     MI_BUZZER_ENABLED     = 400,
@@ -134,7 +134,7 @@ static const MI_Entry mi_table[] = {
     { MI_SHOW_POWER,         26,         "Show power"           },
     { MI_DISPLAY_GRAPH,      32,         "Graph screen"         },
     { MI_DEBUG_SCREEN,       39,         "Debug screen"         },
-    { MI_PD_INFO,       MI_NO_FLASH,     "PD information"       },
+    { MI_POWER_INFO,       MI_NO_FLASH,     "DC power info"       },
     /* Sound */
     { MI_BUZZER_ENABLED,     5,          "Buzzer Enabled"       },
     { MI_STARTUP_BEEP,       12,         "Startup Beep"         },
@@ -211,7 +211,7 @@ static const uint16_t GRP_PRESETS[] = { MI_PRESET_TEMP_1, MI_PRESET_TEMP_2 };
 /* Display */
 static const uint16_t GRP_DISPLAY[] = {
     MI_SCREEN_ROTATION, MI_TEMP_UNIT, MI_DISP_TEMP_FILTER, MI_SHOW_POWER,
-    MI_DISPLAY_GRAPH, MI_DEBUG_SCREEN, MI_PD_INFO
+    MI_DISPLAY_GRAPH, MI_DEBUG_SCREEN, MI_POWER_INFO
 };
 
 /* Sound */
@@ -250,7 +250,7 @@ static const MenuGroup MENU_GROUPS[] = {
  * from a single press.
  */
 static inline void wait_button_release(void) {
-    while (HAL_GPIO_ReadPin(GPIOB, SW_1_Pin) == 1) {
+    while (HAL_GPIO_ReadPin(SW_1_GPIO_Port, SW_1_Pin) == 1) {
         iwdg_refresh();   // button may be held: keep the watchdog fed
     }
     HAL_Delay(50); // short delay for debouncing
@@ -738,7 +738,7 @@ void settings_menu()
         }
 
         // ---- Button press handling ----
-        if (HAL_GPIO_ReadPin(GPIOB, SW_1_Pin) == 1) {
+        if (HAL_GPIO_ReadPin(SW_1_GPIO_Port, SW_1_Pin) == 1) {
 
             if (level == 0) {
                 // Select group
@@ -794,9 +794,9 @@ void settings_menu()
                         flash_values = default_flash_values;
                         tip_profiles_load_defaults();
                         redraw_page = 1; // values changed - redraw
-                    } else if (abs_mi == MI_PD_INFO) {
-                        /* Full-screen PD info page; returns on click. */
-                        show_pd_info_screen();
+                    } else if (abs_mi == MI_POWER_INFO) {
+                        /* Full-screen DC power info page; returns on click. */
+                        show_power_info_screen();
                         /* It cleared the whole panel: restore the fw/hw
                          * footer and force a full menu repaint. */
                         if ((flash_values.screen_rotation == 0) || (flash_values.screen_rotation == 2)) {

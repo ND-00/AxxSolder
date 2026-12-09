@@ -43,14 +43,12 @@
 #include "stand.h"
 #include "settings.h"
 #include "telemetry.h"
-#include "power_source.h"
 #include "watchdog.h"     /* iwdg_*, reset_flags_capture */
 #include "fault_record.h" /* fault_record_boot */
 #include "display_app.h"
 #include "controller.h"
 #include <math.h>
 #include <stdio.h>
-#include <float.h>
 #include "graph.h"
 //#include "usbd_cdc_if.h"
 /* USER CODE END Includes */
@@ -89,7 +87,6 @@ struct sensor_values_struct {
 	mainstates current_state;
 	mainstates previous_state;
 	float max_power_watt;
-	float USB_PD_power_limit;
 };
 
 /* Struct to hold sensor values */
@@ -109,8 +106,7 @@ volatile sensor_values_struct sensor_values = {
     .handle2_sense = 0.0f,
     .current_state = SLEEP,
     .previous_state = SLEEP,
-    .max_power_watt = 0.0f,
-    .USB_PD_power_limit = FLT_MAX
+    .max_power_watt = 0.0f
 };
 /* USER CODE END PTD */
 
@@ -130,8 +126,6 @@ DMA_HandleTypeDef hdma_adc1;
 DMA_HandleTypeDef hdma_adc2;
 
 CRC_HandleTypeDef hcrc;
-
-I2C_HandleTypeDef hi2c1;
 
 SPI_HandleTypeDef hspi2;
 DMA_HandleTypeDef hdma_spi2_tx;
@@ -163,7 +157,6 @@ static void MX_TIM1_Init(void);
 static void MX_TIM2_Init(void);
 static void MX_TIM4_Init(void);
 static void MX_SPI2_Init(void);
-static void MX_I2C1_Init(void);
 static void MX_USART1_UART_Init(void);
 static void MX_TIM7_Init(void);
 static void MX_TIM8_Init(void);
@@ -270,7 +263,6 @@ int main(void)
   MX_TIM2_Init();
   MX_TIM4_Init();
   MX_SPI2_Init();
-  MX_I2C1_Init();
   MX_USART1_UART_Init();
   MX_TIM7_Init();
   MX_TIM8_Init();
@@ -302,6 +294,10 @@ int main(void)
 	/* initialize hysteresis functions */
 	Hysteresis_Init(&thermocouple_temperature_filtered_hysteresis, 0.5f);
 
+	/* Calibrate before TIM6/TIM7 can start an ADC conversion. */
+	HAL_ADCEx_Calibration_Start(&hadc2, ADC_SINGLE_ENDED);
+	HAL_ADCEx_Calibration_Start(&hadc1, ADC_SINGLE_ENDED);
+
 	/* Keep TIM1 start -> TIM6 start tight: their relative start time fixes the
 	 * phase between heater switching and the TC sample window. */
 	heater_set_duty(0);		//Set heater duty to zero to ensure zero startup current
@@ -313,9 +309,6 @@ int main(void)
 
 	__HAL_TIM_ENABLE_IT(&htim7, TIM_IT_UPDATE);
 
-	HAL_ADCEx_Calibration_Start(&hadc2, ADC_SINGLE_ENDED);
-
-	HAL_ADCEx_Calibration_Start(&hadc1, ADC_SINGLE_ENDED);
 	HAL_ADC_Start_DMA(&hadc1, sensors_adc1_buf(), sensors_adc1_buf_len());	//Start ADC DMA mode
 
   /* USER CODE END 2 */
@@ -373,9 +366,6 @@ int main(void)
 	/* Initiate PID controller */
 	controller_init();
 
-	/* check STUSB4500 */
-	power_source_init();
-
 	/* Draw the main screen decoration (debug screen takes priority over graph) */
 	if (flash_values.display_graph == 0 || flash_values.debug_screen == 1){
 		LCD_draw_main_screen();
@@ -430,8 +420,7 @@ int main(void)
 	/* Initiate the PID controller to zero*/
 	//PID_Init_Zero();
 
-	/* Arm the watchdog now that the multi-second blocking boot (power_source_init)
-	 * is done. From here every blocking loop must call iwdg_refresh(). */
+	/* Arm the watchdog after startup. From here every blocking loop must call iwdg_refresh(). */
 	iwdg_start();
 
 	while (1){
@@ -672,7 +661,7 @@ static void MX_ADC2_Init(void)
   */
   AnalogWDGConfig.WatchdogNumber = ADC_ANALOGWATCHDOG_1;
   AnalogWDGConfig.WatchdogMode = ADC_ANALOGWATCHDOG_SINGLE_REG;
-  AnalogWDGConfig.Channel = ADC_CHANNEL_2;
+  AnalogWDGConfig.Channel = ADC_CHANNEL_12;
   AnalogWDGConfig.ITMode = ENABLE;
   AnalogWDGConfig.HighThreshold = 2000;
   AnalogWDGConfig.LowThreshold = 0;
@@ -684,7 +673,7 @@ static void MX_ADC2_Init(void)
 
   /** Configure Regular Channel
   */
-  sConfig.Channel = ADC_CHANNEL_2;
+  sConfig.Channel = ADC_CHANNEL_12;
   sConfig.Rank = ADC_REGULAR_RANK_1;
   sConfig.SamplingTime = ADC_SAMPLETIME_2CYCLES_5;
   sConfig.SingleDiff = ADC_SINGLE_ENDED;
@@ -697,7 +686,7 @@ static void MX_ADC2_Init(void)
 
   /** Configure Regular Channel
   */
-  sConfig.Channel = ADC_CHANNEL_10;
+  sConfig.Channel = ADC_CHANNEL_17;
   sConfig.Rank = ADC_REGULAR_RANK_2;
   if (HAL_ADC_ConfigChannel(&hadc2, &sConfig) != HAL_OK)
   {
@@ -737,54 +726,6 @@ static void MX_CRC_Init(void)
   /* USER CODE BEGIN CRC_Init 2 */
 
   /* USER CODE END CRC_Init 2 */
-
-}
-
-/**
-  * @brief I2C1 Initialization Function
-  * @param None
-  * @retval None
-  */
-static void MX_I2C1_Init(void)
-{
-
-  /* USER CODE BEGIN I2C1_Init 0 */
-
-  /* USER CODE END I2C1_Init 0 */
-
-  /* USER CODE BEGIN I2C1_Init 1 */
-
-  /* USER CODE END I2C1_Init 1 */
-  hi2c1.Instance = I2C1;
-  hi2c1.Init.Timing = 0x40B285C2;
-  hi2c1.Init.OwnAddress1 = 0;
-  hi2c1.Init.AddressingMode = I2C_ADDRESSINGMODE_7BIT;
-  hi2c1.Init.DualAddressMode = I2C_DUALADDRESS_DISABLE;
-  hi2c1.Init.OwnAddress2 = 0;
-  hi2c1.Init.OwnAddress2Masks = I2C_OA2_NOMASK;
-  hi2c1.Init.GeneralCallMode = I2C_GENERALCALL_DISABLE;
-  hi2c1.Init.NoStretchMode = I2C_NOSTRETCH_DISABLE;
-  if (HAL_I2C_Init(&hi2c1) != HAL_OK)
-  {
-    Error_Handler();
-  }
-
-  /** Configure Analogue filter
-  */
-  if (HAL_I2CEx_ConfigAnalogFilter(&hi2c1, I2C_ANALOGFILTER_ENABLE) != HAL_OK)
-  {
-    Error_Handler();
-  }
-
-  /** Configure Digital filter
-  */
-  if (HAL_I2CEx_ConfigDigitalFilter(&hi2c1, 0) != HAL_OK)
-  {
-    Error_Handler();
-  }
-  /* USER CODE BEGIN I2C1_Init 2 */
-
-  /* USER CODE END I2C1_Init 2 */
 
 }
 
@@ -1280,59 +1221,45 @@ static void MX_GPIO_Init(void)
   /* USER CODE END MX_GPIO_Init_1 */
 
   /* GPIO Ports Clock Enable */
-  __HAL_RCC_GPIOC_CLK_ENABLE();
   __HAL_RCC_GPIOF_CLK_ENABLE();
   __HAL_RCC_GPIOA_CLK_ENABLE();
   __HAL_RCC_GPIOB_CLK_ENABLE();
 
   /*Configure GPIO pin Output Level */
-  HAL_GPIO_WritePin(GPIOB, USR_2_Pin|USR_3_Pin|USR_4_Pin|SPI2_SD_CS_Pin
-                          |SPI2_DC_Pin|SPI2_RST_Pin|SPI2_CS_Pin, GPIO_PIN_RESET);
+  HAL_GPIO_WritePin(GPIOB, SPI2_DC_Pin|SPI2_RST_Pin|SPI2_CS_Pin, GPIO_PIN_RESET);
 
-  /*Configure GPIO pin Output Level */
-  HAL_GPIO_WritePin(USR_1_GPIO_Port, USR_1_Pin, GPIO_PIN_RESET);
-
-  /*Configure GPIO pins : VERSION_BIT_1_Pin VERSION_BIT_2_Pin VERSION_BIT_3_Pin */
-  GPIO_InitStruct.Pin = VERSION_BIT_1_Pin|VERSION_BIT_2_Pin|VERSION_BIT_3_Pin;
-  GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
-  GPIO_InitStruct.Pull = GPIO_NOPULL;
-  HAL_GPIO_Init(GPIOC, &GPIO_InitStruct);
-
-  /*Configure GPIO pins : HANDLE_INP_1_Pin HANDLE_INP_2_Pin STAND_INP_Pin */
-  GPIO_InitStruct.Pin = HANDLE_INP_1_Pin|HANDLE_INP_2_Pin|STAND_INP_Pin;
+  /*Configure GPIO pins : HANDLE_INP_2_Pin STAND_INP_Pin HANDLE_INP_1_Pin */
+  GPIO_InitStruct.Pin = HANDLE_INP_2_Pin|STAND_INP_Pin|HANDLE_INP_1_Pin;
   GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
   GPIO_InitStruct.Pull = GPIO_NOPULL;
   HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
 
-  /*Configure GPIO pin : SW_2_Pin */
-  GPIO_InitStruct.Pin = SW_2_Pin;
+  /*Configure GPIO pins : SW_2_Pin SW_3_Pin */
+  GPIO_InitStruct.Pin = SW_2_Pin|SW_3_Pin;
   GPIO_InitStruct.Mode = GPIO_MODE_IT_RISING;
   GPIO_InitStruct.Pull = GPIO_NOPULL;
-  HAL_GPIO_Init(SW_2_GPIO_Port, &GPIO_InitStruct);
+  HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
 
-  /*Configure GPIO pins : USR_2_Pin USR_3_Pin USR_4_Pin SPI2_SD_CS_Pin
-                           SPI2_DC_Pin SPI2_RST_Pin SPI2_CS_Pin */
-  GPIO_InitStruct.Pin = USR_2_Pin|USR_3_Pin|USR_4_Pin|SPI2_SD_CS_Pin
-                          |SPI2_DC_Pin|SPI2_RST_Pin|SPI2_CS_Pin;
+  /*Configure GPIO pins : SPI2_DC_Pin SPI2_RST_Pin SPI2_CS_Pin */
+  GPIO_InitStruct.Pin = SPI2_DC_Pin|SPI2_RST_Pin|SPI2_CS_Pin;
   GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
   GPIO_InitStruct.Pull = GPIO_NOPULL;
   GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
   HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
 
-  /*Configure GPIO pin : USR_1_Pin */
-  GPIO_InitStruct.Pin = USR_1_Pin;
-  GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
-  GPIO_InitStruct.Pull = GPIO_NOPULL;
-  GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
-  HAL_GPIO_Init(USR_1_GPIO_Port, &GPIO_InitStruct);
-
-  /*Configure GPIO pins : SW_1_Pin SW_3_Pin */
-  GPIO_InitStruct.Pin = SW_1_Pin|SW_3_Pin;
+  /*Configure GPIO pin : SW_1_Pin */
+  GPIO_InitStruct.Pin = SW_1_Pin;
   GPIO_InitStruct.Mode = GPIO_MODE_IT_RISING;
   GPIO_InitStruct.Pull = GPIO_NOPULL;
-  HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
+  HAL_GPIO_Init(SW_1_GPIO_Port, &GPIO_InitStruct);
 
   /* EXTI interrupt init*/
+  HAL_NVIC_SetPriority(EXTI0_IRQn, 0, 0);
+  HAL_NVIC_EnableIRQ(EXTI0_IRQn);
+
+  HAL_NVIC_SetPriority(EXTI1_IRQn, 0, 0);
+  HAL_NVIC_EnableIRQ(EXTI1_IRQn);
+
   HAL_NVIC_SetPriority(EXTI9_5_IRQn, 0, 0);
   HAL_NVIC_EnableIRQ(EXTI9_5_IRQn);
 

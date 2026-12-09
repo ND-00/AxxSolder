@@ -6,10 +6,10 @@
 #include "handle.h"
 #include "heater.h"
 #include "controller.h"   /* controller_force_off */
-#include "power_source.h"
 #include "sensors.h"      /* sensors_get_raw_tc (debug screen) */
 #include "version.h"      /* fw version + hw revision (debug screen) */
-#include "buttons.h"      /* buttons_take_press (PD info page) */
+#include "buttons.h"
+#include "power_source.h"
 #include "watchdog.h"     /* iwdg_refresh */
 #include "fault_record.h" /* boot fault readout */
 #include "lcd.h"
@@ -235,7 +235,7 @@ static void update_graph_display(void) {
  * standby/sleep countdown) plus the raw runtime state: the real state incl.
  * previous (so SLEEP and EMERGENCY_SLEEP can be told apart), the stand and
  * handle sense inputs, filtered + instant tip temperature, heater current
- * (filtered + raw ADC), leak current, raw thermocouple ADC, USB-PD power
+ * (filtered + raw ADC), leak current, raw thermocouple ADC, DC supply power
  * limit and uptime. The title line carries the firmware version and
  * hardware revision.
  *
@@ -261,7 +261,7 @@ enum {
     DBG_ROW_VOLTAGE,
     DBG_ROW_MCU_TEMP,
     DBG_ROW_PWR_SRC,
-    DBG_ROW_PD_LIMIT,
+    DBG_ROW_DC_LIMIT,
     DBG_ROW_MAX_POWER,
     DBG_ROW_REQ_POWER,
     DBG_ROW_CURRENT,       /* filtered A + raw ADC */
@@ -285,7 +285,7 @@ static const char *debug_labels[DBG_ROW_COUNT] = {
     "VOLTAGE:",
     "MCU TEMP:",
     "PWR SRC:",
-    "PD LIMIT:",
+    "DC LIMIT:",
     "MAX POWER:",
     "REQ POWER:",
     "CURRENT:",
@@ -381,22 +381,10 @@ static void update_debug_screen(void) {
              (int)convert_temperature(sensor_values.mcu_temperature), unit);
     put_debug_value(DBG_ROW_MCU_TEMP, val);
 
-    switch (power_source) {
-        case POWER_DC:  put_debug_value(DBG_ROW_PWR_SRC, "DC");  break;
-        case POWER_USB: put_debug_value(DBG_ROW_PWR_SRC, "USB"); break;
-        case POWER_BAT: put_debug_value(DBG_ROW_PWR_SRC, "BAT"); break;
-        default:        put_debug_value(DBG_ROW_PWR_SRC, "?");   break;
-    }
+    put_debug_value(DBG_ROW_PWR_SRC, "DC");
 
-    /* PD limit defaults to FLT_MAX ("no limit"); casting that to int is UB.
-     * The range check also rejects NaN. */
-    float pd_limit = sensor_values.USB_PD_power_limit;
-    if (pd_limit >= 0.0f && pd_limit < 9999.0f) {
-        snprintf(val, sizeof(val), "%d W", (int)pd_limit);
-    } else {
-        snprintf(val, sizeof(val), "-");
-    }
-    put_debug_value(DBG_ROW_PD_LIMIT, val);
+    snprintf(val, sizeof(val), "%u W", (unsigned)power_source_limit_watts());
+    put_debug_value(DBG_ROW_DC_LIMIT, val);
 
     snprintf(val, sizeof(val), "%d W", (int)sensor_values.max_power_watt);
     put_debug_value(DBG_ROW_MAX_POWER, val);
@@ -671,11 +659,8 @@ void LCD_draw_main_screen(void) {
             LCD_PutStr(11, 275, "MCU:      °F", FONT_arial_17X18, C_Text, C_Background);
         }
         LCD_PutStr(105, 275, "SRC:", FONT_arial_17X18, C_Text, C_Background);
-        switch (power_source) {
-            case POWER_DC:  LCD_PutStr(150, 275, "DC",  FONT_arial_17X18, C_Text, C_Background); break;
-            case POWER_USB: LCD_PutStr(150, 275, "USB", FONT_arial_17X18, C_Text, C_Background); break;
-            case POWER_BAT: LCD_PutStr(150, 275, "BAT", FONT_arial_17X18, C_Text, C_Background); break;
-        }
+        
+        LCD_PutStr(150, 275, "DC",  FONT_arial_17X18, C_Text, C_Background);
 
         if (flash_values.power_unit == 0) { // power unit is set to W
             LCD_PutStr(219, 275, "W", FONT_arial_17X18, C_Text, C_Background);
@@ -735,11 +720,8 @@ void LCD_draw_main_screen(void) {
             LCD_PutStr(56, 215, "MCU:       °F", FONT_arial_17X18, C_Text, C_Background);
         }
         LCD_PutStr(160, 215, "SRC:", FONT_arial_17X18, C_Text, C_Background);
-        switch (power_source) {
-            case POWER_DC:  LCD_PutStr(210, 215, "DC",  FONT_arial_17X18, C_Text, C_Background); break;
-            case POWER_USB: LCD_PutStr(210, 215, "USB", FONT_arial_17X18, C_Text, C_Background); break;
-            case POWER_BAT: LCD_PutStr(210, 215, "BAT", FONT_arial_17X18, C_Text, C_Background); break;
-        }
+        
+        LCD_PutStr(210, 215, "DC",  FONT_arial_17X18, C_Text, C_Background);
 
         UG_DrawLine(265, 0, 265, 240, C_Footer);
         UG_DrawLine(266, 0, 266, 240, C_Footer);
@@ -867,57 +849,23 @@ void show_fault_record_screen(void) {
 }
 
 /* ------------------------------------------------------------------ */
-/* PD information page (menu-invoked)                                 */
+/* DC power information page (menu-invoked)                                 */
 /* ------------------------------------------------------------------ */
 
-#define PD_LINE_X       14
-#define PD_ROW_Y(i)     (13 + 13 * (i))
+#define POWER_LINE_X       14
+#define POWER_ROW_Y(i)     (13 + 13 * (i))
 
 /* Draw one text line at row `row`, right-padded so a shorter value fully
  * overwrites a previous longer one (needed for the live refresh). 31 chars
  * x 7 px + 14 px margin = 231 px, fits the 240 px short side. */
-static void pd_put_line(uint8_t row, const char *text) {
+static void power_put_line(uint8_t row, const char *text) {
     char padded[40];
     snprintf(padded, sizeof(padded), "%-31.31s", text);
-    LCD_PutStr(PD_LINE_X, PD_ROW_Y(row), padded, FONT_7X12, C_Text, C_Background);
+    LCD_PutStr(POWER_LINE_X, POWER_ROW_Y(row), padded, FONT_7X12, C_Text, C_Background);
 }
 
-/* "20.0" from mV, rounded to 0.1 V. */
-static void pd_fmt_v(char *buf, size_t len, uint16_t mv) {
-    unsigned d = (mv + 50u) / 100u;
-    snprintf(buf, len, "%u.%u", d / 10u, d % 10u);
-}
-
-/* "2.25" from mA, rounded to 10 mA (RDO/PDO currents are 10 mA steps). */
-static void pd_fmt_a(char *buf, size_t len, uint16_t ma) {
-    unsigned c = (ma + 5u) / 10u;
-    snprintf(buf, len, "%u.%02u", c / 100u, c % 100u);
-}
-
-/* Compact current for the OFFER row ("3", "1.5", "2.25") so three
- * offered PDOs fit in 31 columns. */
-static void pd_fmt_a_short(char *buf, size_t len, uint16_t ma) {
-    unsigned c = (ma + 5u) / 10u;
-    if (c % 100u == 0)     snprintf(buf, len, "%u", c / 100u);
-    else if (c % 10u == 0) snprintf(buf, len, "%u.%u", c / 100u, (c % 100u) / 10u);
-    else                   snprintf(buf, len, "%u.%02u", c / 100u, c % 100u);
-}
-
-/* Negotiation mode, <= 23 chars after "MODE:   ". */
-static const char *pd_mode_str(pd_mode_t mode) {
-    switch (mode) {
-        case PD_MODE_AUTO:        return "auto (full current)";
-        case PD_MODE_NVM_PENDING: return "ladder, NVM pending";
-        case PD_MODE_LADDER:      return "ladder (NVM off)";
-        case PD_MODE_NVM_ERROR:   return "ladder, NVM error";
-        default:                  return "no PD";
-    }
-}
-
-void show_pd_info_screen(void) {
-    const pd_status_t *pd = power_source_get_pd_status();
+void show_power_info_screen(void) {
     char line[40];
-    char v[8], a[8];
 
     /* Consume the encoder click that opened this page (wait for release),
      * then drop the press it latched so it can't count as an exit click. */
@@ -936,91 +884,17 @@ void show_pd_info_screen(void) {
      * over themselves (no flicker); the LIVE block updates each pass. The
      * heater is already off in menu context, so blocking here is safe. */
     for (;;) {
-        iwdg_refresh();   /* PD info page blocks the main loop */
-        pd_live_t live;
-        power_source_read_live(&live);
+        iwdg_refresh();
 
-        uint8_t row = 0;
-        pd_put_line(row++, "USB-PD INFORMATION");
-
-        if (!pd->probed) {
-            /* Menu opened during boot, before negotiation ran. */
-            pd_put_line(row++, "PD: not probed");
-        } else {
-            snprintf(line, sizeof(line), "CTRL:   %s",
-                     (pd->controller == PD_CTRL_STUSB4500) ? "STUSB4500" : "none");
-            pd_put_line(row++, line);
-
-            const char *src = (power_source == POWER_USB) ? "USB-PD" :
-                              (power_source == POWER_BAT) ? "BAT"    : "DC";
-            snprintf(line, sizeof(line), "SOURCE: %s", src);
-            pd_put_line(row++, line);
-
-            if (pd->controller == PD_CTRL_STUSB4500) {
-                snprintf(line, sizeof(line), "USB-C:  %s", pd->sink_connected ? "attached" : "none");
-                pd_put_line(row++, line);
-            }
-
-            if (pd->contract) {
-                pd_fmt_a(a, sizeof(a), pd->neg_current_ma);
-                if (pd->contract_mv) {
-                    pd_fmt_v(v, sizeof(v), pd->contract_mv);
-                    snprintf(line, sizeof(line), "CONTRACT:%sV %sA %uW", v, a, pd->neg_watts);
-                } else {
-                    snprintf(line, sizeof(line), "CONTRACT:%sA %uW", a, pd->neg_watts);
-                }
-            } else {
-                snprintf(line, sizeof(line), "CONTRACT: %s", pd->sink_connected ? "none" : "no PD");
-            }
-            pd_put_line(row++, line);
-
-            /* USB_PD_power_limit is FLT_MAX ("no limit") when not on USB-PD;
-             * range-check before the cast (also rejects NaN). */
-            float pd_lim = sensor_values.USB_PD_power_limit;
-            if ((power_source == POWER_USB) && (pd_lim >= 0.0f) && (pd_lim < 1000.0f)) {
-                snprintf(line, sizeof(line), "PWR LIM: %u W", (unsigned)pd_lim);
-            } else {
-                snprintf(line, sizeof(line), "PWR LIM: none");
-            }
-            pd_put_line(row++, line);
-
-            if (pd->controller == PD_CTRL_STUSB4500) {
-                snprintf(line, sizeof(line), "MODE:   %s", pd_mode_str(pd->mode));
-                pd_put_line(row++, line);
-                if (pd->mode == PD_MODE_NVM_PENDING) {
-                    pd_put_line(row++, "Replug USB for full power");
-                }
-            }
-
-            if (pd->controller == PD_CTRL_STUSB4500 && pd->sink_connected) {
-                snprintf(line, sizeof(line), "SRC PDO#:%u MISMATCH:%s",
-                         pd->object_pos, pd->capa_mismatch ? "YES" : "no");
-                pd_put_line(row++, line);
-
-                pd_fmt_a(a, sizeof(a), pd->rdo_max_current_ma);
-                snprintf(line, sizeof(line), "MAX I:%sA COMM:%c GB:%c", a,
-                         pd->usb_comm ? 'y' : 'n', pd->giveback ? 'y' : 'n');
-                pd_put_line(row++, line);
-
-                if (pd->req_pdo_count) {
-                    char req[40];
-                    int n = snprintf(req, sizeof(req), "OFFER:");
-                    for (uint8_t i = 0; i < pd->req_pdo_count && n > 0 && n < (int)sizeof(req); i++) {
-                        pd_fmt_a_short(a, sizeof(a), pd->req_pdo_ma[i]);
-                        n += snprintf(req + n, sizeof(req) - n, " %uV/%sA",
-                                      pd->req_pdo_mv[i] / 1000, a);
-                    }
-                    pd_put_line(row++, req);
-                }
-            }
-        }
-
-        pd_put_line(row++, "-- LIVE --");
-        pd_fmt_v(v, sizeof(v), live.vbus_mv);
-        snprintf(line, sizeof(line), "VBUS: %s V", v);
-        pd_put_line(row++, line);
-
-        pd_put_line(row + 1, "Click to return");
+        power_put_line(0, "DC POWER INFORMATION");
+        unsigned voltage_tenths = (unsigned)(sensors_read_bus_voltage_instant() * 10.0f + 0.5f);
+        snprintf(line, sizeof(line), "VBUS: %u.%u V", voltage_tenths / 10u, voltage_tenths % 10u);
+        power_put_line(1, line);
+        snprintf(line, sizeof(line), "DC LIMIT: %u W", (unsigned)power_source_limit_watts());
+        power_put_line(2, line);
+        snprintf(line, sizeof(line), "HEATER LIMIT: %u W", (unsigned)sensor_values.max_power_watt);
+        power_put_line(3, line);
+        power_put_line(5, "Click to return");
 
         /* Poll the encoder for ~200 ms; exit on a click (SW_1 == SET), or on
          * a short click the ISR latched while the page was repainting. */

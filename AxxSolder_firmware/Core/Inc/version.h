@@ -13,7 +13,7 @@ extern uint8_t fw_version_major;
 extern uint8_t fw_version_minor;
 extern uint8_t fw_version_patch;
 
-/* Returns the hardware revision (3..10) by reading VERSION_BIT_1..3 pins. */
+/* Returns the hardware revision, or zero when it is unspecified. */
 uint8_t get_hw_version(void);
 
 #endif /* VERSION_H */
